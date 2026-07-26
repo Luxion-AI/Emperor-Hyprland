@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Emperor Theme Glass
+
+# Set waybar
+echo "/emperor-glass;/emperor-glass/default" > $HOME/.config/emperor/settings/waybar-theme.sh
+$HOME/.config/waybar/launch.sh &
+
+# Set nwg-dock-hyprland
+echo "glass" > $HOME/.config/emperor/settings/dock-theme
+$HOME/.config/nwg-dock-hyprland/launch.sh &
+
+# Set swaync
+echo '@import "themes/glass/style.css";' > $HOME/.config/swaync/style.css
+swaync-client -rs
+
+# Set launcher
+echo 'walker' > $HOME/.config/emperor/settings/launcher
+
+# Set walker theme
+echo 'glass' > $HOME/.config/emperor/settings/walker-theme
+
+# Set Window Border
+echo -e 'local name = "default.lua"\nload_variant(name,"windows")' > $HOME/.config/hypr/conf/window.lua
+
+# Set rofi
+echo '* { border-width: 1px; }' > $HOME/.config/emperor/settings/rofi-border.rasi
+
+echo ":: Theme set to Glass"

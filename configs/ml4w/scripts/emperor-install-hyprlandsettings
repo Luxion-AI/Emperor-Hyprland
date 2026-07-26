@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+echo ":: The script will install the Emperor Hyprland Settings app."
+echo ":: Please note: The app requires Flatpak."
+if gum confirm "Do you want to proceed?"; then
+    emperor_app="com.emperor.hyprlandsettings"
+    emperor_app_repo="hyprland-settings"
+    echo ":: Installing $emperor_app"
+    bash -c "$(curl -s https://raw.githubusercontent.com/mylinuxforwork/$emperor_app_repo/master/setup.sh)"
+fi

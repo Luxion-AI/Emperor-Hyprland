@@ -1,0 +1,8 @@
+{
+    "name": "Emperor-Hyprland",
+    "version": "1.0.0",
+    "base": "ML4W Dotfiles 2.12.3",
+    "author": "Emperor",
+    "description": "A customized Hyprland dotfiles configuration based on ML4W (My Linux for Work) by Stephan Raabe",
+    "hyprland_min_version": "0.55.0"
+}

@@ -1,0 +1,1 @@
+$(cat ~/.config/emperor/settings/terminal.sh) --class dotfiles-floating -e ~/.config/emperor/scripts/emperor-install-system-updates

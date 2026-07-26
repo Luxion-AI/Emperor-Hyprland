@@ -1,0 +1,49 @@
+# Emperor-Hyprland Arch Linux Dependencies
+# Pacman official packages
+pacman:
+  - hyprland
+  - hyprlock
+  - hypridle
+  - hyprpaper
+  - hyprpicker
+  - waybar
+  - rofi
+  - kitty
+  - swaync
+  - wlogout
+  - nwg-dock-hyprland
+  - btop
+  - fastfetch
+  - waypaper
+  - awww
+  - brightnesctl
+  - pavucontrol
+  - polkit-gnome
+  - xdg-desktop-portal-hyprland
+  - xdg-desktop-portal-gtk
+  - qt6ct
+  - imagemagick
+  - wl-clipboard
+  - playerctl
+  - pipewire
+  - wireplumber
+  - network-manager-applet
+  - blueman
+  - gnome-calculator
+  - nautilus
+  - gtk3
+  - gtk4
+  - qt6-base
+  - qt6-wayland
+  - noto-fonts
+  - noto-fonts-cjk
+  - noto-fonts-emoji
+  - ttf-jetbrains-mono-nerd
+  - ttf-fira-sans
+
+# AUR packages
+aur:
+  - matugen-bin
+  - quickshell
+  - walker
+  - wlrobs

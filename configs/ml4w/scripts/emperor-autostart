@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+
+# Default variables
+CACHE_FOLDER="$HOME/.cache/emperor/hyprland-dotfiles"
+CACHE_FILE="$CACHE_FOLDER/current_wallpaper"
+DEFAULT_WALLPAPER="$HOME/.config/emperor/wallpapers/default.jpg"
+AWWW_DAEMON_VERSION="$(awww-daemon --version 2>/dev/null | awk '{ print $2 }')"
+AWWW_CACHE_FOLDER="${XDG_CACHE_HOME:-"$HOME/.cache"}/awww/$AWWW_DAEMON_VERSION"
+
+# Colors for UI
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+# --- UI Functions (Redirected to stderr) ---
+info() { echo -e "${GREEN}[INFO]${NC} $1" >&2; }
+warn() { echo -e "${YELLOW}[WARN]${NC} $1" >&2; }
+error() { echo -e "${RED}[ERROR]${NC} $1" >&2; }
+
+# Ensure that cache folder exists
+mkdir -p $HOME/.cache
+
+# Set Wallpaper
+mkdir -p $CACHE_FOLDER
+if [ ! -f $CACHE_FILE ]; then
+    touch $CACHE_FILE
+    echo "$DEFAULT_WALLPAPER" > "$CACHE_FILE"
+    info "Cache file created"
+fi
+
+# Start nmapplet
+nm-applet --indicator &
+
+# Kill any existing qs instances
+killall qs 2>/dev/null || true
+
+# Start Quickshell first
+info "Starting Quickshell"
+qs &
+
+# Wait for qs process to be ready, then let IPC initialize
+info "Waiting for Quickshell..."
+timeout=15
+elapsed=0
+until pgrep -x qs >/dev/null 2>&1; do
+    sleep 0.2
+    elapsed=$((elapsed + 1))
+    if [ $elapsed -ge $((timeout * 5)) ]; then
+        warn "Quickshell did not start within ${timeout}s"
+        break
+    fi
+done
+sleep 0.5
+info "Quickshell ready"
+
+# Apply wallpaper theming on every start — qs is guaranteed ready for IPC calls.
+# Theming (matugen colors, quickshell reload, nwg-dock launch) must always run.
+# Only the awww image set is skipped when already cached, to avoid a flicker.
+if [[ -z $(find "$AWWW_CACHE_FOLDER" -mindepth 1 -maxdepth 1 -type f -print -quit 2>/dev/null) ]]; then
+    info "Set wallpaper to cache file $(cat $CACHE_FILE)"
+    ~/.config/emperor/scripts/emperor-wallpaper "$(cat $CACHE_FILE)" &
+else
+    info "awww cache present, applying theming only for $(cat $CACHE_FILE)"
+    ~/.config/emperor/scripts/emperor-wallpaper "$(cat $CACHE_FILE)" --skip-wallpaper &
+fi
+
+# Start Emperor Settings App
+info "Starting Emperor Dotfiles Settings"
+PROFILE="com.emperor.dotfiles" qs -p $HOME/.local/share/emperor-dotfiles-settings/quickshell &
+info "Emperor Dotfiles Settings started"
+
+# Start Quickshell Overview
+info "Starting Quickshell Overview"
+qs -p $HOME/.config/quickshell/overview &
+info "Quickshell Overview started"
+
+# Start Emperor Welcome App
+info "Starting Emperor Welcome App"
+if [ ! -f $HOME/.cache/emperor-welcome-autostart ]; then
+    timeout=30
+    count=0
+    sleep 1
+    until qs ipc call welcome toggle >/dev/null 2>&1; do
+        (( count++ ))
+        if (( count >= timeout )); then
+            warn "Welcome IPC not available after ${timeout}s"
+            break
+        fi
+        sleep 1
+    done
+    info "Emperor Welcome started"
+else
+    info "Emperor Welcome disabled"
+fi
