@@ -110,6 +110,100 @@ input_text() {
 }
 
 # ============================================================
+#  STEP 0: PRE-FLIGHT DEPENDENCY CHECK
+# ============================================================
+check_system_deps() {
+    header "Pre-flight: Memeriksa dependensi sistem..."
+
+    local missing=()
+    local essential_cmds=("sudo" "curl" "git" "bash" "grep" "sed" "awk")
+
+    for cmd in "${essential_cmds[@]}"; do
+        if ! command -v "$cmd" &>/dev/null; then
+            missing+=("$cmd")
+        fi
+    done
+
+    if [ ${#missing[@]} -gt 0 ]; then
+        err "Dependensi sistem dasar tidak ditemukan: ${missing[*]}"
+        err "Install manual terlebih dahulu:"
+        echo ""
+        case "$DETECTED_DISTRO" in
+            arch)
+                echo "  sudo pacman -S --needed ${missing[*]}"
+                ;;
+            fedora)
+                echo "  sudo dnf install ${missing[*]}"
+                ;;
+        esac
+        echo ""
+        if ! confirm "Tetap lanjutkan? (mungkin gagal di step selanjutnya)" "n"; then
+            exit 1
+        fi
+    else
+        ok "Semua dependensi sistem dasar tersedia"
+    fi
+}
+
+detect_aur_helper() {
+    header "Memeriksa AUR helper..."
+
+    local helpers=("yay" "paru" "trizen" "pamac")
+    local found=""
+
+    for h in "${helpers[@]}"; do
+        if command -v "$h" &>/dev/null; then
+            found="$h"
+            break
+        fi
+    done
+
+    if [ -n "$found" ]; then
+        ok "AUR helper terdeteksi: ${BOLD}$found${NC}"
+        echo "$found"
+    else
+        warn "Tidak ada AUR helper terdeteksi (yay/paru/trizen/pamac)"
+        if confirm "Install yay (AUR helper) sekarang? (diperlukan untuk paket AUR)" "y"; then
+            info "Menginstall yay..."
+            sudo pacman -S --needed --noconfirm base-devel git 2>/dev/null || {
+                warn "Gagal install base-devel/git"
+            }
+            local tmp_dir
+            tmp_dir=$(mktemp -d)
+            git clone https://aur.archlinux.org/yay-bin.git "$tmp_dir/yay-bin" 2>/dev/null || {
+                git clone https://aur.archlinux.org/yay.git "$tmp_dir/yay" 2>/dev/null
+                (cd "$tmp_dir/yay" && makepkg -si --noconfirm) || {
+                    warn "Gagal install yay dari source. Paket AUR harus diinstall manual."
+                    rm -rf "$tmp_dir"
+                    echo "none"
+                    return
+                }
+                ok "yay terinstall dari source"
+                rm -rf "$tmp_dir"
+                echo "yay"
+                return
+            }
+            (cd "$tmp_dir/yay-bin" && makepkg -si --noconfirm) || {
+                warn "Gagal install yay-bin. Coba yay dari source..."
+                git clone https://aur.archlinux.org/yay.git "$tmp_dir/yay" 2>/dev/null
+                (cd "$tmp_dir/yay" && makepkg -si --noconfirm) || {
+                    warn "Gagal install yay. Paket AUR harus diinstall manual."
+                    rm -rf "$tmp_dir"
+                    echo "none"
+                    return
+                }
+            }
+            rm -rf "$tmp_dir"
+            ok "yay terinstall"
+            echo "yay"
+        else
+            warn "Melewati instalasi AUR helper. Paket AUR akan dilewati."
+            echo "none"
+        fi
+    fi
+}
+
+# ============================================================
 #  STEP 1: SYSTEM DETECTION
 # ============================================================
 detect_distro() {
@@ -121,11 +215,11 @@ detect_distro() {
         info "Distro terdeteksi: ${BOLD}$NAME${NC}"
 
         case "$ID" in
-            arch|endeavouros|manjaro|garuda|cachyos)
+            arch|endeavouros|manjaro|garuda|cachyos|arkane|artix|arcolinux)
                 DETECTED_DISTRO="arch"
                 ok "Arch-based distro terdeteksi"
                 ;;
-            fedora|nobara)
+            fedora|nobara|ultramarine)
                 DETECTED_DISTRO="fedora"
                 ok "Fedora-based distro terdeteksi"
                 ;;
@@ -164,27 +258,90 @@ detect_distro() {
 # ============================================================
 #  STEP 2: INSTALL PACKAGES
 # ============================================================
+parse_package_line() {
+    local line="$1"
+    local pkg
+
+    # Strip leading whitespace
+    pkg="${line#"${line%%[![:space:]]*}"}"
+    # Remove leading dash/bullet if present
+    pkg="${pkg#- }"
+    pkg="${pkg#-}"
+    # Strip trailing whitespace and comments
+    pkg="${pkg%%[[:space:]]*}"
+    # Remove any trailing comment delimiters
+    pkg="${pkg%%#*}"
+
+    echo "$pkg"
+}
+
+check_missing_packages() {
+    local pkgs=("$@")
+    local missing=()
+    local found=()
+
+    for pkg in "${pkgs[@]}"; do
+        if pacman -Qi "$pkg" &>/dev/null; then
+            found+=("$pkg")
+        else
+            missing+=("$pkg")
+        fi
+    done
+
+    echo "${#found[@]} installed / ${#pkgs[@]} total"
+    if [ ${#missing[@]} -gt 0 ]; then
+        echo "  Missing: ${missing[*]}"
+    fi
+
+    # Return missing as array via global
+    MISSING_PKGS=("${missing[@]}")
+}
+
+check_missing_packages_dnf() {
+    local pkgs=("$@")
+    local missing=()
+    local found=()
+
+    for pkg in "${pkgs[@]}"; do
+        if rpm -q "$pkg" &>/dev/null; then
+            found+=("$pkg")
+        else
+            missing+=("$pkg")
+        fi
+    done
+
+    echo "${#found[@]} installed / ${#pkgs[@]} total"
+    if [ ${#missing[@]} -gt 0 ]; then
+        echo "  Missing: ${missing[*]}"
+    fi
+
+    MISSING_PKGS=("${missing[@]}")
+}
+
 install_packages_arch() {
     header "Menginstall paket untuk Arch Linux..."
+
+    local aur_helper=""
+    aur_helper=$(detect_aur_helper)
 
     local pacman_pkgs=()
     local aur_pkgs=()
     local in_pacman=true
 
     while IFS= read -r line; do
-        [[ "$line" =~ ^#.*$ ]] && continue
-        [[ -z "$line" ]] && continue
-        if [ "$line" = "aur:" ]; then
+        [[ "$line" =~ ^[[:space:]]*#.*$ ]] && continue
+        [[ -z "$(echo "$line" | tr -d '[:space:]')" ]] && continue
+        if [[ "$line" =~ ^[[:space:]]*aur:[[:space:]]*$ ]]; then
             in_pacman=false
             continue
         fi
-        if [ "$line" = "pacman:" ]; then
+        if [[ "$line" =~ ^[[:space:]]*pacman:[[:space:]]*$ ]]; then
             in_pacman=true
             continue
         fi
-        local pkg="${line#"${line%%[![:space:]]*}"}"
-        pkg="${pkg%%[[:space:]]*}"
 
+        local pkg
+        pkg=$(parse_package_line "$line")
         if $in_pacman; then
             pacman_pkgs+=("$pkg")
         else
@@ -193,32 +350,44 @@ install_packages_arch() {
     done < "$INSTALL_DIR/packages/arch.txt"
 
     echo ""
-    info "Paket official (${#pacman_pkgs[@]}): ${pacman_pkgs[*]}"
+    info "Official packages (${#pacman_pkgs[@]}):"
+    check_missing_packages "${pacman_pkgs[@]}"
     echo ""
-    info "Paket AUR (${#aur_pkgs[@]}): ${aur_pkgs[*]}"
+    info "AUR packages (${#aur_pkgs[@]}):"
+    for p in "${aur_pkgs[@]}"; do echo "  - $p"; done
 
-    if confirm "Install paket-paket ini?" "y"; then
-        sudo pacman -S --needed --noconfirm "${pacman_pkgs[@]}" || {
-            warn "Beberapa paket official gagal diinstall. Coba satu per satu..."
-            for pkg in "${pacman_pkgs[@]}"; do
-                sudo pacman -S --needed --noconfirm "$pkg" 2>/dev/null || warn "Gagal install: $pkg"
+    if ! confirm "Install/lanjutkan instalasi paket?" "y"; then
+        warn "Melewati instalasi paket"
+        return
+    fi
+
+    if [ ${#MISSING_PKGS[@]} -gt 0 ]; then
+        info "Installing ${#MISSING_PKGS[@]} missing official packages..."
+        sudo pacman -S --needed --noconfirm "${MISSING_PKGS[@]}" || {
+            warn "Batch install gagal, mencoba satu per satu..."
+            for pkg in "${MISSING_PKGS[@]}"; do
+                sudo pacman -S --needed --noconfirm "$pkg" 2>/dev/null || warn "Gagal: $pkg"
             done
         }
+    else
+        ok "Semua official packages sudah terinstall"
+    fi
 
-        if command -v yay &>/dev/null; then
-            for pkg in "${aur_pkgs[@]}"; do
-                yay -S --needed --noconfirm "$pkg" 2>/dev/null || warn "Gagal install AUR: $pkg"
-            done
-        elif command -v paru &>/dev/null; then
-            for pkg in "${aur_pkgs[@]}"; do
-                paru -S --needed --noconfirm "$pkg" 2>/dev/null || warn "Gagal install AUR: $pkg"
-            done
-        else
-            warn "AUR helper tidak ditemukan (yay/paru). Install manual:"
-            for pkg in "${aur_pkgs[@]}"; do
-                echo "  - $pkg"
-            done
-        fi
+    if [ ${#aur_pkgs[@]} -gt 0 ] && [ "$aur_helper" != "none" ]; then
+        info "Installing ${#aur_pkgs[@]} AUR packages via $aur_helper..."
+        for pkg in "${aur_pkgs[@]}"; do
+            if "$aur_helper" -Qi "$pkg" &>/dev/null; then
+                info "  $pkg sudah terinstall, skip"
+                continue
+            fi
+            info "  Installing $pkg..."
+            "$aur_helper" -S --needed --noconfirm "$pkg" 2>/dev/null || warn "Gagal: $pkg"
+        done
+    elif [ ${#aur_pkgs[@]} -gt 0 ]; then
+        warn "AUR helper tidak tersedia. Paket berikut harus diinstall manual:"
+        for pkg in "${aur_pkgs[@]}"; do
+            echo "  - $pkg"
+        done
     fi
 }
 
@@ -228,31 +397,42 @@ install_packages_fedora() {
     local dnf_pkgs=()
 
     while IFS= read -r line; do
-        [[ "$line" =~ ^#.*$ ]] && continue
-        [[ -z "$line" ]] && continue
-        [[ "$line" == "dnf:" ]] && continue
-        [[ "$line" == "aur:" ]] && continue
-        local pkg="${line#"${line%%[![:space:]]*}"}"
-        pkg="${pkg%%[[:space:]]*}"
+        [[ "$line" =~ ^[[:space:]]*#.*$ ]] && continue
+        [[ -z "$(echo "$line" | tr -d '[:space:]')" ]] && continue
+        [[ "$line" =~ ^[[:space:]]*dnf:[[:space:]]*$ ]] && continue
+        [[ "$line" =~ ^[[:space:]]*aur:[[:space:]]*$ ]] && continue
+        [[ "$line" =~ ^[[:space:]]*pacman:[[:space:]]*$ ]] && continue
+
+        local pkg
+        pkg=$(parse_package_line "$line")
         dnf_pkgs+=("$pkg")
     done < "$INSTALL_DIR/packages/fedora.txt"
 
-    info "Paket (${#dnf_pkgs[@]}): ${dnf_pkgs[*]}"
+    info "Packages (${#dnf_pkgs[@]}):"
+    check_missing_packages_dnf "${dnf_pkgs[@]}"
 
-    if confirm "Install paket-paket ini?" "y"; then
-        sudo dnf install -y "${dnf_pkgs[@]}" || {
-            warn "Beberapa paket gagal diinstall. Coba satu per satu..."
-            for pkg in "${dnf_pkgs[@]}"; do
-                sudo dnf install -y "$pkg" 2>/dev/null || warn "Gagal install: $pkg"
+    if ! confirm "Install/lanjutkan instalasi paket?" "y"; then
+        warn "Melewati instalasi paket"
+        return
+    fi
+
+    if [ ${#MISSING_PKGS[@]} -gt 0 ]; then
+        info "Installing ${#MISSING_PKGS[@]} missing packages..."
+        sudo dnf install -y "${MISSING_PKGS[@]}" || {
+            warn "Batch install gagal, mencoba satu per satu..."
+            for pkg in "${MISSING_PKGS[@]}"; do
+                sudo dnf install -y "$pkg" 2>/dev/null || warn "Gagal: $pkg"
             done
         }
+    else
+        ok "Semua packages sudah terinstall"
     fi
 }
 
 install_packages() {
     step "2" "Instalasi Dependensi Paket"
 
-    # Check for gum
+    # Check for gum (nice-to-have UI)
     if ! command -v gum &>/dev/null && [ "$DETECTED_DISTRO" = "arch" ]; then
         info "Menginstall gum (UI helper)..."
         sudo pacman -S --needed --noconfirm gum 2>/dev/null || true
@@ -519,9 +699,9 @@ generate_monitor_config() {
 
     if [ "$MONITOR_CONFIG" = "preferred" ]; then
         cat > "$cfg_file" << 'LUA'
--------------------------------------------------------
+------------------------------------------------------
 -- Monitor Setup (Auto-Detected)
--------------------------------------------------------
+------------------------------------------------------
 
 hl.monitor({
     output = "",
@@ -536,9 +716,9 @@ LUA
         if [ -f "$variant_file" ]; then
             local scale="${MONITOR_SCALE:-1}"
             cat > "$cfg_file" << LUA
--------------------------------------------------------
+------------------------------------------------------
 -- Monitor Setup ($MONITOR_CONFIG, Scale: $scale)
--------------------------------------------------------
+------------------------------------------------------
 
 hl.monitor({
     output = "",
@@ -782,6 +962,7 @@ main() {
     fi
 
     detect_distro
+    check_system_deps
 
     if confirm "Install dependensi paket? (Skip jika sudah terinstall)" "y"; then
         install_packages

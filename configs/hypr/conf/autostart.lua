@@ -16,8 +16,8 @@ hl.on("hyprland.start", function ()
     hl.exec_cmd("systemctl --user stop xdg-desktop-portal xdg-desktop-portal-hyprland")
     hl.exec_cmd("systemctl --user start xdg-desktop-portal-hyprland xdg-desktop-portal")
 
-    -- awww daemon
-    hl.exec_cmd("awww-daemon")
+    -- gslapper wallpaper loop (restart on video end)
+    hl.exec_cmd(HOME .. "/.config/emperor/scripts/emperor-wallpaper-loop &")
 
     -- Load cursor
     hl.exec_cmd("hyprctl setcursor Bibata-Modern-Ice 24")
@@ -31,8 +31,8 @@ hl.on("hyprland.start", function ()
     -- Start polkit daemon
     hl.exec_cmd("/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1")
 
-    -- Restore wallpaper (skip for quickshell — handled inside emperor-autostart)
-    if wallpaper_app ~= "quickshell" then
+    -- Restore wallpaper (skip for quickshell/gslapper — handled by their own daemons)
+    if wallpaper_app ~= "quickshell" and wallpaper_app ~= "gslapper" then
         hl.exec_cmd("~/.config/emperor/scripts/emperor-wallpaper-app --restore")
     end
 
